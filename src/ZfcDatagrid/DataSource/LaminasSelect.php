@@ -1,12 +1,24 @@
 <?php
 namespace ZfcDatagrid\DataSource;
 
+use Laminas\Db\Adapter\Platform\Mysql;
 use Laminas\Db\Sql;
 use Laminas\Db\Sql\Expression;
+use Laminas\Db\Sql\Select;
 use Laminas\Paginator\Adapter\AdapterInterface;
 use Laminas\Paginator\Adapter\DbSelect as PaginatorAdapter;
 use ZfcDatagrid\Column;
-use function sprintf;
+use ZfcDatagrid\DataSource\LaminasSelect\PaginatorFast;
+use ZfcDatagrid\Filter;
+use ZfcDatagrid\FilterGroup;
+use function array_filter;
+use function count;
+use function is_array;
+use function is_string;
+use function key;
+use function preg_match;
+use function reset;
+use function strtoupper;
 
 class LaminasSelect extends AbstractDataSource
 {
@@ -144,14 +156,11 @@ class LaminasSelect extends AbstractDataSource
 
             $colString = $col->getSelectPart1();
             if (is_string($colString) && $col->getSelectPart2() != '') {
-                $colString = new Expression(
-                    sprintf(
-                        '%s%s%s',
-                        $platform->quoteIdentifier($colString),
-                        $platform->getIdentifierSeparator(),
-                        $platform->quoteIdentifier($col->getSelectPart2())
-                    )
-                );
+                $field = $col->getSelectPart2();
+                $name  = $colString . '.' . $field;
+                // Preserve explicit quoting for identifiers containing spaces or dots.
+                $quoted = $platform->quoteIdentifierChain([$colString, $field]);
+                $colString = $platform->quoteIdentifierInFragment($name) === $quoted ? $name : new Expression($quoted);
             }
 
             $selectColumns[$col->getUniqueId()] = $colString;
@@ -215,6 +224,90 @@ class LaminasSelect extends AbstractDataSource
         /*
          * Step 4) Pagination
          */
-        $this->setPaginatorAdapter(new PaginatorAdapter($select, $this->getAdapter()));
+        $this->setPaginatorAdapter($this->getPaginator());
+    }
+
+    /**
+     * Select the adapter for the current query after filters and grouping are applied.
+     */
+    protected function getPaginator(): AdapterInterface
+    {
+        $select = $this->getData();
+        $sql    = $this->getAdapter();
+        if (! $this->useCustomPaginator()) {
+            return new PaginatorAdapter($select, $sql);
+        }
+
+        // Avoid sorting all joined rows before applying the page limit.
+        if ($sql->getAdapter()->getPlatform() instanceof Mysql && $this->isGroupedCursorPage()) {
+            $select = (clone $select)->quantifier('STRAIGHT_JOIN');
+        }
+
+        return new PaginatorFast($select, $sql);
+    }
+
+    /**
+     * Check that grouping, sorting and the cursor all use the base table's key.
+     */
+    protected function isGroupedCursorPage(): bool
+    {
+        $sorts   = $this->getSortConditions();
+        $filters = $this->getFilterGroup();
+        if (count($sorts) !== 1 || ! $filters || $filters->getCondition() !== FilterGroup::COND_AND) {
+            return false;
+        }
+
+        ['column' => $column, 'sortDirection' => $direction] = reset($sorts);
+        if (! $column instanceof Column\Select || ! $column->isIdentity()) {
+            return false;
+        }
+
+        $operator = strtoupper($direction) === Select::ORDER_ASCENDING ? Filter::GREATER : Filter::LESS;
+        foreach ($filters->getFilters() as $filter) {
+            if ($filter->getColumn() !== $column || $filter->getOperator() !== $operator) {
+                continue;
+            }
+
+            $parts = $this->getData()->getRawState();
+            $table = $parts[Select::TABLE];
+            $alias = is_array($table) ? key($table) : $table;
+
+            return count($parts[Select::JOINS]) > 0
+                && $column->getSelectPart1() === $alias
+                && $parts[Select::GROUP] === [$column->getMnemonicId()];
+        }
+
+        return false;
+    }
+
+    /**
+     * Keep the original projection when it can affect the number of rows.
+     */
+    protected function useCustomPaginator(): bool
+    {
+        $parts = $this->getData()->getRawState();
+        if (
+            ! $parts[Select::TABLE]
+            || $parts[Select::QUANTIFIER]
+            || $parts[Select::COMBINE]
+            || count($parts[Select::HAVING])
+        ) {
+            return false;
+        }
+
+        // An ungrouped expression may aggregate multiple rows into one.
+        if (! $parts[Select::GROUP]) {
+            $columns = $parts[Select::COLUMNS];
+            return array_filter($columns, 'is_string') === $columns;
+        }
+
+        // Aliases and positional references may depend on the original projection.
+        foreach ($parts[Select::GROUP] as $group) {
+            if (! is_string($group) || ! preg_match('/^[a-z_]\w*\.[a-z_]\w*$/iD', $group)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 }
