@@ -173,35 +173,34 @@ class Renderer extends AbstractRenderer
 
     public function prepareSortConditions($sortColumns, $sortDirections): array
     {
+        if ($sortColumns == '') {
+            return [];
+        }
+
+        $sortColumns = explode(',', (string) $sortColumns);
+        $sortDirections = explode(',', (string) $sortDirections);
+        if (count($sortColumns) !== count($sortDirections)) {
+            throw new \Exception('Count missmatch order columns/direction');
+        }
+
         $sortConditions = [];
-        if ($sortColumns != '') {
-            $sortColumns    = explode(',', (string) $sortColumns);
-            $sortDirections = explode(',', (string) $sortDirections);
-
-            if (count($sortColumns) !== count($sortDirections)) {
-                throw new \Exception('Count missmatch order columns/direction');
+        foreach ($sortColumns as $key => $sortColumn) {
+            // TODO: Validate nested fields against the grid schema, including collections and subqueries.
+            if (!preg_match('/\A[a-zA-Z_]\w*(?:\.[a-zA-Z_]\w*)?\z/', $sortColumn)) {
+                continue;
             }
 
-            foreach ($sortColumns as $key => $sortColumn) {
-                $sortDirection = strtoupper($sortDirections[$key]);
-
-                if ($sortDirection != 'ASC' && $sortDirection != 'DESC') {
-                    $sortDirection = 'ASC';
-                }
-
-                #$column = $this->getColumnByName($sortColumn);
-                foreach ($this->getColumns() as $column) {
-                    /* @var $column \ZfcDatagrid\Column\AbstractColumn */
-                    if ($column->getUniqueId() == $this->actualizeUniqueId($sortColumn)) {
-                        $sortConditions[] = [
-                            'sortDirection' => $sortDirection,
-                            'column' => $column,
-                        ];
-
-                        $column->setSortActive($sortDirection);
-                    }
-                }
+            $column = $this->getColumnByName($sortColumn);
+            if (!$column->isUserSortEnabled()) {
+                continue;
             }
+
+            $sortDirection = strtoupper($sortDirections[$key]) === 'DESC' ? 'DESC' : 'ASC';
+            $column->setSortActive($sortDirection);
+            $sortConditions[] = [
+                'sortDirection' => $sortDirection,
+                'column' => $column,
+            ];
         }
 
         return $sortConditions;

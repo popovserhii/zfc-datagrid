@@ -14,14 +14,9 @@
 
 namespace ZfcDatagrid\DataSource\Doctrine2;
 
-use Laminas\Db\Sql\Expression;
 use Doctrine\ORM\QueryBuilder;
-use Doctrine\ORM;
-use Doctrine\ORM\Query\Expr;
 use ZfcDatagrid\Column;
 use ZfcDatagrid\Column\Type;
-use ZfcDatagrid\FilterGroup;
-use ZfcDataGrid\Column\AbstractColumn;
 
 class Sorting
 {
@@ -50,11 +45,12 @@ class Sorting
      * Apply sorting
      *
      * @param $sorts
+     * @param Column\AbstractColumn[] $columns Projected columns keyed by their DQL aliases.
      *
      * @return void
      * @throws \Exception
      */
-    public function applySorts($sorts)
+    public function applySorts($sorts, array $columns = [])
     {
         if (!$sorts) {
             return;
@@ -66,25 +62,25 @@ class Sorting
         $qb->resetDQLPart('orderBy');
 
         foreach ($sorts as $key => $sortCondition) {
-            /* @var $col AbstractColumn */
             $col = $sortCondition['column'];
 
             if (! $col instanceof Column\Select) {
                 throw new \Exception('This column cannot be sorted: ' . $col->getUniqueId());
             }
 
-            /* @var $col Column\Select */
-            $colString = $col->getSelectPart1();
-            if (is_string($colString) && $col->getSelectPart2() != '') {
-                $colString .= '.' . $col->getSelectPart2();
+            $field = $col->getUniqueId();
+            if ($columns && !isset($columns[$field])) {
+                $field = $col->getMnemonicId();
+            } elseif ($col->getType() instanceof Type\Number) {
+                $source = $col->getSelectPart1();
+                if (is_string($source) && $col->getSelectPart2() != '') {
+                    $source .= '.' . $col->getSelectPart2();
+                }
+                $field = 'sortColumn' . $key;
+                $qb->addSelect('ABS(' . $source . ') ' . $field);
             }
 
-            if ($col->getType() instanceof Type\Number) {
-                $qb->addSelect('ABS(' . $colString . ') sortColumn' . $key);
-                $qb->add('orderBy', new Expr\OrderBy('sortColumn' . $key, $sortCondition['sortDirection']), true);
-            } else {
-                $qb->add('orderBy', new Expr\OrderBy($col->getUniqueId(), $sortCondition['sortDirection']), true);
-            }
+            $qb->addOrderBy($field, $sortCondition['sortDirection']);
         }
     }
 }

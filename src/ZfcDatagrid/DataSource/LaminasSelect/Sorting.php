@@ -14,11 +14,8 @@
 
 namespace ZfcDatagrid\DataSource\LaminasSelect;
 
-use Laminas\Db\Sql\Select;
 use Laminas\Db\Sql;
 use ZfcDatagrid\Column;
-use ZfcDatagrid\FilterGroup;
-use ZfcDataGrid\Column\AbstractColumn;
 
 class Sorting
 {
@@ -77,11 +74,23 @@ class Sorting
 
         // Minimum one sort condition given -> so reset the default orderBy
         $select->reset(Sql\Select::ORDER);
+        $columns = $select->getRawState(Sql\Select::COLUMNS);
 
         foreach ($sorts as $sortCondition) {
-            /** @var AbstractColumn $col */
             $col = $sortCondition['column'];
-            $select->order($col->getUniqueId() . ' ' . $sortCondition['sortDirection']);
+            if (!$col instanceof Column\Select) {
+                throw new \Exception('This column cannot be sorted: ' . $col->getUniqueId());
+            }
+
+            $alias = $col->getUniqueId();
+            $colString = $col->getSelectPart1();
+            if (isset($columns[$alias]) || !is_string($colString)) {
+                $colString = $alias;
+            } elseif ($col->getSelectPart2() != '') {
+                $colString .= '.' . $col->getSelectPart2();
+            }
+
+            $select->order($colString . ' ' . $sortCondition['sortDirection']);
         }
     }
 }

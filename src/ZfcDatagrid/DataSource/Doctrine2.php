@@ -142,7 +142,7 @@ class Doctrine2 extends AbstractDataSource
          * Step 3) Apply sorting
          */
         $sortColumn = $this->getSortColumn();
-        $sortColumn->applySorts($this->getSortConditions());
+        $sortColumn->applySorts($this->getSortConditions(), $this->getColumns());
 //        if (! empty($this->getSortConditions())) {
 //            // Minimum one sort condition given -> so reset the default orderBy
 //            $qb->resetDQLPart('orderBy');
