@@ -114,18 +114,15 @@ class Renderer extends AbstractRenderer
         $request = $this->getRequest();
 
         $optionsRenderer = $this->getOptionsRenderer();
-        $parameterNames  = $optionsRenderer['parameterNames'];
+        $name = $optionsRenderer['parameterNames'][$paramName];
 
         $postParams = $request->getParsedBody();
         $queryParams = $request->getQueryParams();
 
-        // Checking order: POST -> GET -> Headers
-        $param = $postParams[$parameterNames[$paramName]]
-            ?? $queryParams[$parameterNames[$paramName]]
-            ?? $request->getHeaderLine($parameterNames[$paramName])
-            ?? null;
-
-        return $param;
+        // PSR-7 returns an empty string for both absent and explicitly empty headers.
+        return $postParams[$name]
+            ?? $queryParams[$name]
+            ?? ($request->hasHeader($name) ? $request->getHeaderLine($name) : null);
     }
 
     public function getGroupColumns()
@@ -157,7 +154,7 @@ class Renderer extends AbstractRenderer
         }
 
         $sortColumns = $this->getSortColumns();
-        $sortDirections = $this->getSortDirections();
+        $sortDirections = $this->getSortDirections() ?? 'ASC';
 
         $sortConditions = $this->prepareSortConditions($sortColumns, $sortDirections);
 
@@ -173,7 +170,7 @@ class Renderer extends AbstractRenderer
 
     public function prepareSortConditions($sortColumns, $sortDirections): array
     {
-        if ($sortColumns == '') {
+        if ($this->isEmptySortValue($sortColumns) || $this->isEmptySortValue($sortDirections)) {
             return [];
         }
 
@@ -185,6 +182,10 @@ class Renderer extends AbstractRenderer
 
         $sortConditions = [];
         foreach ($sortColumns as $key => $sortColumn) {
+            if ($this->isEmptySortValue($sortColumn) || $this->isEmptySortValue($sortDirections[$key])) {
+                continue;
+            }
+
             // TODO: Validate nested fields against the grid schema, including collections and subqueries.
             if (!preg_match('/\A[a-zA-Z_]\w*(?:\.[a-zA-Z_]\w*)?\z/', $sortColumn)) {
                 continue;
@@ -204,6 +205,14 @@ class Renderer extends AbstractRenderer
         }
 
         return $sortConditions;
+    }
+
+    /**
+     * Ignore placeholders before they can become dynamic columns or implicit ASC directions.
+     */
+    private function isEmptySortValue($value): bool
+    {
+        return !is_string($value) || in_array(strtolower(trim($value)), ['', 'undefined'], true);
     }
 
     /**
